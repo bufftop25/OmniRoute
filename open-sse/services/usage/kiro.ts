@@ -65,16 +65,46 @@ function buildKiroQuota(
   };
 }
 
+// Presentation-only balances: promotional grants are not independent routing limits.
+function kiroBonusRows(raw: unknown, resource: string) {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item, index) => {
+    const b = toRecord(item);
+    const total = toNumber(b.usageLimitWithPrecision ?? b.usageLimit);
+    const used = toNumber(b.currentUsageWithPrecision ?? b.currentUsage);
+    const expires = parseResetTime(b.expiresAt);
+    if (b.status !== "ACTIVE" || total <= 0 || used < 0) return [];
+    if (b.expiresAt && Number(b.expiresAt) !== 0 && (!expires || Date.parse(expires) <= Date.now()))
+      return [];
+    const label = typeof b.displayName === "string" ? b.displayName.trim() : "";
+    return [
+      {
+        name: `${resource}_bonus_${index + 1}`,
+        displayName: `Bonus${label ? ` · ${label}` : ""}${expires ? ` · ${expires.slice(0, 10)} UTC` : ""}`,
+        used,
+        total,
+        remaining: Math.max(0, total - used),
+        expiresAt: expires,
+      },
+    ];
+  });
+}
+
 /**
  * Build the Kiro usage result from a GetUsageLimits response. When the account returns no
  * usage breakdown (some AWS IAM / Builder ID accounts don't expose per-resource quota via
  * GetUsageLimits), return an informative message instead of empty `quotas:{}` — otherwise the
  * dashboard renders a blank quota card with no explanation (#3506). Exported for testing.
  */
-export function buildKiroUsageResult(
-  data: JsonRecord
-): { plan: string; quotas: Record<string, UsageQuota> } | { message: string } {
+export function buildKiroUsageResult(data: JsonRecord):
+  | {
+      plan: string;
+      quotas: Record<string, UsageQuota>;
+      kiroBonuses?: ReturnType<typeof kiroBonusRows>;
+    }
+  | { message: string } {
   const usageList = Array.isArray(data.usageBreakdownList) ? data.usageBreakdownList : [];
+  const bonuses: ReturnType<typeof kiroBonusRows> = [];
   const quotaInfo: Record<string, UsageQuota> = {};
   const resetAt = parseResetTime(data.nextDateReset || data.resetDate);
   const overageEnabled = isKiroOverageEnabled(data);
@@ -86,6 +116,7 @@ export function buildKiroUsageResult(
     const used = toNumber(breakdown.currentUsageWithPrecision, 0);
     const total = toNumber(breakdown.usageLimitWithPrecision, 0);
 
+    bonuses.push(...kiroBonusRows(breakdown.bonuses, resourceType));
     quotaInfo[resourceType] = buildKiroQuota(used, total, resetAt, overageEnabled);
 
     const freeTrialInfo = toRecord(breakdown.freeTrialInfo);
@@ -111,6 +142,7 @@ export function buildKiroUsageResult(
   return {
     plan: String(toRecord(data.subscriptionInfo).subscriptionTitle || "").trim() || "Kiro",
     quotas: quotaInfo,
+    ...(bonuses.length ? { kiroBonuses: bonuses } : {}),
   };
 }
 

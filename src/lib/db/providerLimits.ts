@@ -40,6 +40,7 @@ export interface ProviderLimitsCacheEntry {
   bankedResetCredits?: number;
   paidCredits?: CodexPaidCredits;
   billing?: ProviderBillingStatus;
+  kiroBonuses?: Array<Record<string, unknown>>;
   quotaGroups?: Array<Record<string, unknown>>;
   limitReached?: boolean;
   sparkLimitReached?: boolean;
@@ -100,6 +101,9 @@ function normalizeOptionalCacheFields(record: JsonRecord): Partial<ProviderLimit
     ...(billing ? { billing } : {}),
     ...(Array.isArray(record.quotaGroups)
       ? { quotaGroups: record.quotaGroups as Array<Record<string, unknown>> }
+      : {}),
+    ...(Array.isArray(record.kiroBonuses)
+      ? { kiroBonuses: record.kiroBonuses as Array<Record<string, unknown>> }
       : {}),
     ...(Array.isArray(record.modelUsage)
       ? { modelUsage: record.modelUsage as Array<Record<string, unknown>> }

@@ -1,5 +1,6 @@
 // Heuristic token estimation constants
 const CHARS_PER_TOKEN_SCHEMA = 6; // ~6 chars/token for JSON schemas (more verbose per token)
+const MAX_REGEX_ESTIMATE_CHARS = 32 * 1024; // 32 KB threshold for regex sub-word splitting
 
 /**
  * Improved token estimation heuristic (no dependency).
@@ -9,11 +10,18 @@ const CHARS_PER_TOKEN_SCHEMA = 6; // ~6 chars/token for JSON schemas (more verbo
  * - CJK text (~1 char/token for ideographs)
  * - Code (~3.5 chars/token, more punctuation-heavy)
  *
+ * For very large text (>32KB), running regex split with lookbehinds allocates
+ * hundreds of thousands of substrings and starves the event loop. In those cases,
+ * a fast linear estimate (~3.8 chars/token) is used instead.
+ *
  * @param {string} text - Text to estimate tokens for
  * @returns {number} Estimated token count
  */
 function estimateTokenCount(text: unknown) {
   if (!text || typeof text !== "string") return 0;
+  if (text.length > MAX_REGEX_ESTIMATE_CHARS) {
+    return Math.ceil(text.length / 3.8);
+  }
 
   // Count CJK ideographs separately — each is roughly 1 token
   const cjkMatches = text.match(/[\u3000-\u9fff\uf900-\ufaff\u{20000}-\u{2fa1f}]/gu);

@@ -7875,6 +7875,9 @@
     "doctorInteractiveLoginRequired": "Interactive login required. Use the protected browser/VNC recovery path.",
     "doctorLastError": "Last error:",
     "fallbackRetryBackendTitle": "Fallback retry backend",
+    "statusVerificationRequired": "Verification Required",
+    "errorTypeVerificationRequired": "Verification required",
+    "errorTypeAgeVerification": "Age verification required",
     "customJsonApi": "Custom JSON API",
     "customJsonMethodLabel": "HTTP method",
     "customJsonAuthTypeLabel": "Authentication",
@@ -13554,7 +13557,8 @@
       "continuesFromParent": "continues from parent",
       "continuesFrom": "Continues from {id}",
       "viewConversation": "view conversation",
-      "openConversation": "Open conversation {id}"
+      "openConversation": "Open conversation {id}",
+      "artifactSize": "Artifact Size"
     },
     "tableLabel": "Request logs",
     "throughputPostFirstToken": "Post-first-token",

@@ -24,6 +24,7 @@ import {
 } from "./chatCore/failureUsage.ts";
 import { buildRequestTranslationErrorResult } from "./chatCore/requestTranslationError.ts";
 import {
+  contextMessagesForEstimate,
   estimateCalibratedFinalInputTokens,
   estimateFinalInputTokenBreakdown,
 } from "./chatCore/contextEstimation.ts";
@@ -147,6 +148,7 @@ import {
   supportsMaxTokens,
   getResolvedModelCapabilities,
   getExplicitModelOutputCap,
+  getModelContextLimit,
   resolveInputTokenCapForGate,
 } from "@/lib/modelCapabilities.ts";
 import {
@@ -1408,7 +1410,11 @@ async function handleChatCoreInner({
   const compressionBody = body
     ? adaptBodyForCompression(body as Record<string, unknown>).body
     : null;
-  const allMessages = compressionBody?.messages || body?.contents || body?.request?.contents || [];
+  const omitKiroThinking = sourceFormat === FORMATS.CLAUDE && targetFormat === FORMATS.KIRO;
+  const allMessages =
+    Array.isArray(body?.input)
+      ? body.input
+      : compressionBody?.messages || body?.contents || body?.request?.contents || [];
   let cavemanOutputModeApplied = false;
   let cavemanOutputModeIntensity: string | null = null;
   let preCompressionBody: typeof body | null = null;
@@ -1451,7 +1457,7 @@ async function handleChatCoreInner({
   // Strict model proofs cannot invoke auxiliary compression providers or prewarmers.
   // This trusted in-process fence is never accepted from a client header/body.
   if (!validationExecutorFence && body && Array.isArray(allMessages) && allMessages.length > 0) {
-    let estimatedTokens = estimateTokens(allMessages);
+    let estimatedTokens = estimateTokens(contextMessagesForEstimate(allMessages, omitKiroThinking));
     const compressionSettingsResult = await resolveCompressionSettings(log);
     const compressionSettings: CompressionConfig | null = compressionSettingsResult.settings;
     // #8034 — operator-named model/endpoint exclusions bypass the whole pipeline, exactly
@@ -1738,7 +1744,7 @@ async function handleChatCoreInner({
               cavemanOutputModeApplied = true;
               cavemanOutputModeIntensity =
                 outputStyleResult.appliedStyles?.map((s) => `${s.id}:${s.level}`).join(",") ?? null;
-              estimatedTokens = estimateTokens(body?.messages ?? body?.input ?? []);
+              estimatedTokens = estimateTokens(contextMessagesForEstimate(body?.messages ?? body?.input ?? [], omitKiroThinking));
               log?.debug?.("COMPRESSION", "Output styles applied");
             } else if (
               outputStyleResult.skippedReason &&
@@ -1932,7 +1938,10 @@ async function handleChatCoreInner({
           }
           if (result.compressed) {
             body = result.body as typeof body;
-            estimatedTokens = result.stats.compressedTokens;
+            // The compressor measures the whole body, including thinking Kiro discards.
+            estimatedTokens = omitKiroThinking
+              ? estimateTokens(contextMessagesForEstimate(body.messages, true))
+              : result.stats.compressedTokens;
             tokensCompressed = Math.max(
               0,
               result.stats.originalTokens - result.stats.compressedTokens
@@ -2102,6 +2111,7 @@ async function handleChatCoreInner({
           model: effectiveModel,
           comboTargetLimits,
           comboContextLength,
+          targetContextWindow: getModelContextLimit({ provider, model: effectiveModel }),
         });
         contextLimit = resolved.limit;
         log?.info?.(
@@ -2156,10 +2166,18 @@ async function handleChatCoreInner({
 
       // Adapt Responses `input[]` → messages so compressContext can run, then restore.
       const ctxAdapter = adaptBodyForCompression(body as Record<string, unknown>);
+      const unmappedInputTokens =
+        ctxAdapter.adapted && Array.isArray((body as Record<string, unknown>)?.input)
+          ? Math.max(
+              0,
+              estimateTokens((body as Record<string, unknown>).input) -
+                estimateTokens(ctxAdapter.body.messages)
+            )
+          : 0;
       const compressionResult = compressContext(ctxAdapter.body, {
         provider,
         model: effectiveModel,
-        maxTokens: threshold,
+        maxTokens: Math.max(1, threshold - unmappedInputTokens),
         reserveTokens: 0,
       });
 
@@ -2212,7 +2230,8 @@ async function handleChatCoreInner({
   // calibrated guard total, and the last-resort compaction log below all read
   // the same numbers, so the full-body scan runs once instead of three times.
   let finalInputBreakdown = estimateFinalInputTokenBreakdown(
-    body as Record<string, unknown> | null | undefined
+    body as Record<string, unknown> | null | undefined,
+    omitKiroThinking
   );
   // #14931: scaled by the learned actual/estimated ratio (factor 1.0 cold).
   let finalEstimatedInputTokens = estimateCalibratedFinalInputTokens(
@@ -2240,10 +2259,18 @@ async function handleChatCoreInner({
   ) {
     const lastResortTarget = Math.max(1, effectiveCompactionCeiling - toolsReserve - 1);
     const lastResortAdapter = adaptBodyForCompression(body as Record<string, unknown>);
+    const unmappedLastResortTokens =
+      lastResortAdapter.adapted && Array.isArray((body as Record<string, unknown>)?.input)
+        ? Math.max(
+            0,
+            estimateTokens((body as Record<string, unknown>).input) -
+              estimateTokens(lastResortAdapter.body.messages)
+          )
+        : 0;
     const lastResortResult = compressContext(lastResortAdapter.body, {
       provider,
       model: effectiveModel,
-      maxTokens: lastResortTarget,
+      maxTokens: Math.max(1, lastResortTarget - unmappedLastResortTokens),
       reserveTokens: 0,
     });
     if (lastResortResult.compressed && lastResortResult.body) {
@@ -2253,7 +2280,8 @@ async function handleChatCoreInner({
           })
         : lastResortResult.body;
       finalInputBreakdown = estimateFinalInputTokenBreakdown(
-        body as Record<string, unknown>
+        body as Record<string, unknown>,
+        omitKiroThinking
       );
       finalEstimatedInputTokens = estimateCalibratedFinalInputTokens(
         body,

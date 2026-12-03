@@ -566,6 +566,14 @@ function looksLikeMoonshotBalance(data: any): boolean {
 
 function parseProviderQuotas(providerId: string, data: any) {
   if (looksLikeMoonshotBalance(data)) return parseMoonshotBalance(data);
+  if (providerId === "kiro" || providerId === "amazon-q") {
+    const rows = parseGeneric(data);
+    for (const bonus of Array.isArray(data.kiroBonuses) ? data.kiroBonuses : []) {
+      if (!bonus?.name || (bonus.expiresAt && Date.parse(bonus.expiresAt) <= Date.now())) continue;
+      rows.push(normalizeQuotaEntry(bonus.name, bonus));
+    }
+    return rows;
+  }
   if (providerId === "github") return parseGithub(data);
   if (GLM_FAMILY_PROVIDERS.includes(providerId)) return parseGlmFamily(data);
   if (providerId === "antigravity" || providerId === "agy") return parseAntigravity(data);

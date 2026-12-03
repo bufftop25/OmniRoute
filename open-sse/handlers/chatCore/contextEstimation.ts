@@ -11,6 +11,19 @@ function asJsonRecord(value: unknown): JsonRecord | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
 }
 
+// Measurement only: Claude→Kiro drops historical assistant thinking blocks on translation.
+// Do not rewrite the request or discount similarly named fields inside tool arguments.
+export function contextMessagesForEstimate(messages: unknown, omitKiroThinking: boolean): unknown {
+  if (!omitKiroThinking || !Array.isArray(messages)) return messages;
+  return messages.map((message) => {
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) return message;
+    return {
+      ...message,
+      content: message.content.filter((block: unknown) => asJsonRecord(block)?.type !== "thinking"),
+    };
+  });
+}
+
 export type FinalInputTokenBreakdown = {
   messages: number;
   tools: number;
@@ -20,22 +33,25 @@ export type FinalInputTokenBreakdown = {
 };
 
 export function estimateFinalInputTokenBreakdown(
-  requestBody: JsonRecord | null | undefined
+  requestBody: JsonRecord | null | undefined,
+  omitKiroThinking = false
 ): FinalInputTokenBreakdown {
-  const adapted = requestBody ? adaptBodyForCompression(requestBody).body : null;
+  const isResponsesInput =
+    Array.isArray(requestBody?.input) ||
+    (requestBody?.input !== null && typeof requestBody?.input === "object");
+  const adapted =
+    !isResponsesInput && requestBody ? adaptBodyForCompression(requestBody).body : null;
   const nestedRequest = asJsonRecord(requestBody?.request);
-  const messages =
-    adapted?.messages ||
-    requestBody?.contents ||
-    nestedRequest?.contents ||
-    (Array.isArray(requestBody?.input)
-      ? requestBody.input
-      : requestBody?.input && typeof requestBody.input === "object"
-        ? requestBody.input
-        : []);
+  const messages = isResponsesInput
+    ? requestBody!.input
+    : adapted?.messages ||
+      requestBody?.messages ||
+      requestBody?.contents ||
+      nestedRequest?.contents ||
+      [];
   const tools = requestBody?.tools ?? nestedRequest?.tools;
   const breakdown = {
-    messages: estimateTokens(messages),
+    messages: estimateTokens(contextMessagesForEstimate(messages, omitKiroThinking)),
     tools: Array.isArray(tools) ? estimateTokens(tools) : 0,
     // Gemini-shaped bodies keep the system prompt in systemInstruction (either spelling, also
     // under `request` for Cloud Code), so count it next to `system`.
